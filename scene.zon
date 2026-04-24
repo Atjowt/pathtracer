@@ -1,0 +1,84 @@
+.{
+    .scene = .{
+        .camera = .{
+            .aspect_ratio = 1.0,
+            .field_of_view = 1.256,
+            .focal_length = 1.0,
+            .position = .{ .x = 0.0, .y = -5.0, .z = 1.0 },
+            .yaw = 1.570796327,
+            .pitch = 0.0,
+        },
+        .instances = .{
+            // ground
+            .{
+                .shape = .{
+                    .plane = .{
+                        .point = .{ .x = 0.0, .y = 0.0, .z = 0.0 },
+                        .normal = .{ .x = 0.0, .y = 0.0, .z = 1.0 },
+                    },
+                },
+                .material = .{
+                    .albedo = .{ .r = 0.1, .g = 0.1, .b = 0.1 },
+                    .roughness = 0.5,
+                },
+            },
+            // rough sphere
+            .{
+                .shape = .{
+                    .sphere = .{
+                        .center = .{ .x = -3.5, .y = 0.0, .z = 1.01 },
+                        .radius = 1.0,
+                    },
+                },
+                .material = .{
+                    .albedo = .{ .r = 0.9, .g = 0.2, .b = 0.2 },
+                    .roughness = 0.8,
+                    .metallic = 0.0,
+                },
+            },
+            // glossy sphere
+            .{
+                .shape = .{
+                    .sphere = .{
+                        .center = .{ .x = -1.125, .y = 0.0, .z = 1.01 },
+                        .radius = 1.0,
+                    },
+                },
+                .material = .{
+                    .albedo = .{ .r = 0.9, .g = 0.9, .b = 0.9 },
+                    .roughness = 0.01,
+                    .ior = 1.5,
+                },
+            },
+            // metallic sphere
+            .{
+                .shape = .{
+                    .sphere = .{
+                        .center = .{ .x = 1.125, .y = 0.0, .z = 1.01 },
+                        .radius = 1.0,
+                    },
+                },
+                .material = .{
+                    .albedo = .{ .r = 0.6, .g = 0.6, .b = 0.6 },
+                    .roughness = 0.3,
+                    .metallic = 0.9,
+                },
+            },
+            // glass sphere
+            .{
+                .shape = .{
+                    .sphere = .{
+                        .center = .{ .x = 3.5, .y = 0.0, .z = 1.01 },
+                        .radius = 1.0,
+                    },
+                },
+                .material = .{
+                    .albedo = .{ .r = 1.0, .g = 1.0, .b = 1.0 },
+                    .roughness = 0.0,
+                    .transmission = 1.0,
+                    .ior = 1.5,
+                },
+            },
+        },
+    },
+}
