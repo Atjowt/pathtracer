@@ -6,18 +6,18 @@ const Color = @import("Color.zig");
 
 width: usize,
 height: usize,
-buffer: []Color,
+buffer: [*]Color,
 
 pub fn init(allocator: std.mem.Allocator, width: usize, height: usize) !Image {
     return .{
         .width = width,
         .height = height,
-        .buffer = try allocator.alloc(Color, width * height),
+        .buffer = (try allocator.alloc(Color, width * height)).ptr,
     };
 }
 
 pub fn deinit(image: Image, allocator: std.mem.Allocator) void {
-    allocator.free(image.buffer);
+    allocator.free(image.buffer[0 .. image.width * image.height]);
 }
 
 pub fn getPixel(image: Image, x: usize, y: usize) !Color {
