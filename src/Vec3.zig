@@ -6,9 +6,8 @@ x: f32,
 y: f32,
 z: f32,
 
-pub fn xyz(x: f32, y: f32, z: f32) Vec3 {
-    return .{ .x = x, .y = y, .z = z };
-}
+pub const zero: Vec3 = .{ .x = 0.0, .y = 0.0, .z = 0.0 };
+pub const one: Vec3 = .{ .x = 1.0, .y = 1.0, .z = 1.0 };
 
 pub fn add(u: Vec3, v: Vec3) Vec3 {
     return .{
@@ -75,7 +74,7 @@ pub fn magnitudeSqr(v: Vec3) f32 {
 }
 
 pub fn magnitude(v: Vec3) f32 {
-    return std.math.sqrt(v.magnitudeSqr());
+    return @sqrt(v.magnitudeSqr());
 }
 
 pub fn normalize(v: Vec3) Vec3 {
@@ -84,6 +83,14 @@ pub fn normalize(v: Vec3) Vec3 {
 
 pub fn withMagnitude(v: Vec3, mag: f32) Vec3 {
     return v.normalize().scale(mag);
+}
+
+pub fn clamp(v: Vec3, min: f32, max: f32) Vec3 {
+    return .{
+        .x = std.math.clamp(v.x, min, max),
+        .y = std.math.clamp(v.y, min, max),
+        .z = std.math.clamp(v.z, min, max),
+    };
 }
 
 pub fn clampMagnitude(v: Vec3, min: f32, max: f32) Vec3 {

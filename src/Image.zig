@@ -1,48 +1,51 @@
 const Image = @This();
 
 const std = @import("std");
-const utils = @import("utils.zig");
-const Color = @import("Color.zig");
+const Vec3 = @import("Vec3.zig");
 
 width: usize,
 height: usize,
-buffer: [*]Color,
+colors: [*]Vec3,
 
 pub fn init(allocator: std.mem.Allocator, width: usize, height: usize) !Image {
     return .{
         .width = width,
         .height = height,
-        .buffer = (try allocator.alloc(Color, width * height)).ptr,
+        .colors = (try allocator.alloc(Vec3, width * height)).ptr,
     };
 }
 
 pub fn deinit(image: Image, allocator: std.mem.Allocator) void {
-    allocator.free(image.buffer[0 .. image.width * image.height]);
+    allocator.free(image.colors[0 .. image.width * image.height]);
 }
 
-pub fn getPixel(image: Image, x: usize, y: usize) !Color {
-    if (x < 0 or x >= image.width or y < 0 or y >= image.height) {
-        return error.OutOfBounds;
+pub fn aspect(image: Image) f32 {
+    return @as(f32, @floatFromInt(image.width)) / @as(f32, @floatFromInt(image.height));
+}
+
+pub fn set(image: Image, x: usize, y: usize, color: Vec3) void {
+    image.colors[y * image.width + x] = color;
+}
+
+pub fn get(image: Image, x: usize, y: usize) Vec3 {
+    return image.colors[y * image.width + x];
+}
+
+pub fn write(image: Image, writer: *std.Io.Writer, format: enum { ppm }) !void {
+    switch (format) {
+        .ppm => try image.savePpm(writer),
     }
-    return image.buffer[y * image.width + x];
 }
 
-pub fn setPixel(image: *Image, x: usize, y: usize, color: Color) !void {
-    if (x < 0 or x >= image.width or y < 0 or y >= image.height) {
-        return error.OutOfBounds;
-    }
-    image.buffer[y * image.width + x] = color;
-}
-
-pub fn writePpm(image: Image, writer: *std.Io.Writer) !void {
-    try writer.print("P3\n{} {}\n{}\n", .{ image.width, image.height, 255 });
+fn savePpm(image: Image, writer: *std.Io.Writer) !void {
+    try writer.print("P3\n{} {}\n255\n", .{ image.width, image.height });
     for (0..image.height) |y| {
         for (0..image.width) |x| {
-            const color = try image.getPixel(x, y);
-            const r: u8 = @intFromFloat(utils.relerp0(color.r, 1.0, 255.999));
-            const g: u8 = @intFromFloat(utils.relerp0(color.g, 1.0, 255.999));
-            const b: u8 = @intFromFloat(utils.relerp0(color.b, 1.0, 255.999));
-            try writer.print("{} {} {}\n", .{ r, g, b });
+            const color = image.get(x, y);
+            const r: u8 = @trunc(255.999 * color.x);
+            const g: u8 = @trunc(255.999 * color.y);
+            const b: u8 = @trunc(255.999 * color.z);
+            try writer.print("{}\t{}\t{}\n", .{ r, g, b });
         }
     }
 }

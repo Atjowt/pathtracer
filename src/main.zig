@@ -1,325 +1,235 @@
 const std = @import("std");
 
-const raytracing = @import("raytracing");
-const Vec3 = raytracing.Vec3;
-const Camera = raytracing.Camera;
-const Color = raytracing.Color;
-const Scene = raytracing.Scene;
-const Description = raytracing.Description;
+const Vec3 = @import("Vec3.zig");
+const Image = @import("Image.zig");
+const Camera = @import("Camera.zig");
+const Ray = @import("Ray.zig");
+const Mesh = @import("Mesh.zig");
+const Material = @import("Material.zig");
 
-const rl = @import("raylib");
-const rg = @import("raygui");
+const loader = @import("loader.zig");
 
-const Options = struct {
-    image_width: usize,
-    image_height: usize,
-    samples_per_pixel: usize,
-    max_depth: usize,
-    accumulate: bool,
-    mouse_sensitivity_x: f32,
-    mouse_sensitivity_y: f32,
-    camera_speed: f32,
+pub fn main(init: std.process.Init) !void {
+    const io = init.io;
+    const allocator = init.arena.allocator();
 
-    pub fn aspectRatio(options: Options) f32 {
-        const width: f32 = @floatFromInt(options.image_width);
-        const height: f32 = @floatFromInt(options.image_height);
-        return width / height;
+    const clock: std.Io.Clock = .real;
+
+    var prng: std.Random.DefaultPrng = .init(@intCast(clock.now(io).toMicroseconds()));
+    const random = prng.random();
+
+    const scene = [_]Model{
+        .{
+            .mesh = try loader.openAndReadMeshFromFile(io, allocator, "models/teapot_lowres.obj", .obj),
+            .material = .{
+                .albedo = .{ .x = 0.75, .y = 0.25, .z = 0.25 },
+                .emission = .zero,
+            },
+        },
+    };
+
+    var image: Image = try .init(allocator, 480, 360);
+    defer image.deinit(allocator);
+
+    const camera: Camera = .{
+        .position = .{ .x = 0.0, .y = -25.0, .z = 15.0 },
+        // .position = .zero,
+        .yaw = std.math.degreesToRadians(90.0),
+        .pitch = std.math.degreesToRadians(-20.0),
+        .focal_length = 1.0,
+        .aspect_ratio = image.aspect(),
+        .field_of_view = std.math.degreesToRadians(60.0),
+    };
+
+    const samples_per_pixel = 128;
+    const max_bounces = 8;
+
+    for (0..image.height) |y| {
+        for (0..image.width) |x| {
+            std.log.info("Rendering... ({}%)", .{
+                @round(10.0 * @as(f32, @floatFromInt(y * image.width + x)) / @as(f32, @floatFromInt(image.width * image.height - 1)) * 100.0) / 10.0,
+            });
+            const sx = 2.0 * @as(f32, @floatFromInt(x)) / @as(f32, @floatFromInt(image.width - 1)) - 1.0;
+            const sy = -(2.0 * @as(f32, @floatFromInt(y)) / @as(f32, @floatFromInt(image.height - 1)) - 1.0);
+            const ray = camera.ray(sx, sy);
+            var color: Vec3 = .zero;
+            for (0..samples_per_pixel) |_| {
+                color = color.add(trace(ray, &scene, max_bounces, random));
+            }
+            color = color.scale(1.0 / @as(f32, @floatFromInt(samples_per_pixel)));
+            // color = tonemapReinhard(color);
+            // color = gammaCorrect(color);
+            color = color.clamp(0.0, 1.0);
+            image.set(x, y, color);
+        }
     }
+
+    const image_filename = blk: {
+        var image_filename_writer_state: std.Io.Writer.Allocating = .init(allocator);
+        errdefer image_filename_writer_state.deinit();
+
+        const image_uid = clock.now(io).toMicroseconds();
+        const image_filename_writer = &image_filename_writer_state.writer;
+        try image_filename_writer.print("img/{}.ppm", .{image_uid});
+        break :blk try image_filename_writer_state.toOwnedSlice();
+    };
+    defer allocator.free(image_filename);
+
+    const output_dir: std.Io.Dir = .cwd();
+
+    const image_file = try output_dir.createFile(io, image_filename, .{});
+    defer image_file.close(io);
+
+    var image_writer_buffer: [1024]u8 = undefined;
+    var image_file_writer_state = image_file.writer(io, &image_writer_buffer);
+    const image_file_writer = &image_file_writer_state.interface;
+
+    try image.write(image_file_writer, .ppm);
+
+    try image_file_writer.flush();
+
+    std.log.info("Saved as '{s}'", .{image_filename});
+}
+
+const Model = struct {
+    mesh: Mesh,
+    material: Material,
 };
 
-fn tonemapChannel(value: f32) u8 {
-    const compressed = value / (1.0 + value);
-    const gamma = std.math.pow(f32, compressed, 1.0 / 2.2);
-    return @intFromFloat(255.999 * gamma);
-}
+fn trace(
+    ray: Ray,
+    scene: []const Model,
+    bounces: usize,
+    random: std.Random,
+) Vec3 {
+    if (bounces == 0) return .zero;
 
-fn tonemap(
-    image_width: usize,
-    image_height: usize,
-    sample_count: usize,
-    hdr: [*]const Color,
-    out: [*][3]u8,
-) void {
-    const norm_samples = 1.0 / @as(f32, @floatFromInt(sample_count));
-    for (0..image_width * image_height) |index| {
-        out[index][0] = tonemapChannel(hdr[index].r * norm_samples);
-        out[index][1] = tonemapChannel(hdr[index].g * norm_samples);
-        out[index][2] = tonemapChannel(hdr[index].b * norm_samples);
+    var closest: ?struct { hit: Hit, model: Model } = null;
+    // var closest_hit: ?Hit = null;
+    for (scene) |model| {
+        if (shootRayMesh(ray, model.mesh)) |hit| {
+            if (closest == null or hit.distance < closest.?.hit.distance) {
+                closest = .{ .hit = hit, .model = model };
+            }
+        }
     }
-}
 
-fn clear(buffer: []Color) void {
-    for (buffer) |*color| {
-        color.* = .black;
+    if (closest) |result| {
+        const model = result.model;
+        const hit = result.hit;
+        const distance = hit.distance;
+        const normal = hit.normal;
+
+        const point = ray.at(distance);
+
+        const epsilon = 0.001;
+
+        const material = model.material;
+        const albedo = material.albedo;
+        const emission = material.emission;
+
+        const bounced: Ray = .{
+            .origin = point.add(normal.scale(epsilon)),
+            .direction = Vec3.randomInHemisphere(normal, random),
+        };
+
+        const incoming = trace(bounced, scene, bounces - 1, random);
+
+        return incoming.mul(albedo).add(emission);
     }
+
+    return sampleSkybox(ray.direction);
 }
 
-pub fn main() !void {
+const Hit = struct {
+    distance: f32,
+    normal: Vec3,
+};
 
-    // Allocator
-    // var debug_allocator: std.heap.DebugAllocator(.{}) = .init;
-    // defer {
-    //     const check = debug_allocator.deinit();
-    //     std.debug.assert(check == .ok);
-    // }
-    // const allocator = debug_allocator.allocator();
-    const allocator = std.heap.smp_allocator;
+fn shootRayMesh(ray: Ray, mesh: Mesh) ?Hit {
+    var closest_hit: ?Hit = null;
+    for (mesh.triangles) |triangle| {
+        if (shootRayTriangle(ray, triangle)) |hit| {
+            if (closest_hit == null or hit.distance < closest_hit.?.distance) {
+                closest_hit = hit;
+            }
+        }
+    }
+    return closest_hit;
+}
 
-    // PRNG
-    const prng_seed: u64 = @intCast(std.time.microTimestamp());
-    var default_prng: std.Random.DefaultPrng = .init(prng_seed);
-    const random = default_prng.random();
+fn shootRayTriangle(ray: Ray, triangle: Mesh.Triangle) ?Hit {
 
-    var options: Options = .{
-        .image_width = 512,
-        .image_height = 512,
-        .samples_per_pixel = 1,
-        .max_depth = 8,
-        .accumulate = true,
-        .mouse_sensitivity_x = 1.0,
-        .mouse_sensitivity_y = 1.0,
-        .camera_speed = 3.0,
+    // Intersection (Möller Trumbore)
+
+    const o = ray.origin;
+    const d = ray.direction;
+
+    const v0 = triangle.v0;
+    const v1 = triangle.v1;
+    const v2 = triangle.v2;
+
+    const a = v0.pos;
+    const b = v1.pos;
+    const c = v2.pos;
+
+    const ab = b.sub(a);
+    const ac = c.sub(a);
+
+    const s = o.sub(a);
+    const s1 = d.cross(ac);
+    const s2 = s.cross(ab);
+
+    const fac = 1.0 / s1.dot(ab);
+
+    const t = fac * s2.dot(ac);
+
+    if (t <= 0.0) return null;
+
+    const b1 = fac * s1.dot(s);
+
+    if (b1 < 0.0) return null;
+
+    const b2 = fac * s2.dot(d);
+    if (b2 < 0.0) return null;
+
+    if (b1 + b2 > 1.0) return null;
+
+    // Normal (counter-clockwise)
+
+    // const bc = c.sub(b);
+    // const n = ab.cross(bc).normalize();
+    const n = ab.cross(ac).normalize();
+
+    return .{
+        .distance = t,
+        .normal = if (d.dot(n) < 0.0) n else n.negate(),
     };
+}
 
-    std.log.info("Loading scene ...", .{});
-    var scene = blk: {
-        const description: Description = try .parseFromZonFile("scene.zon", allocator);
-        defer description.free(allocator);
-        break :blk try description.scene.instantiate(allocator);
+fn sampleSkybox(direction: Vec3) Vec3 {
+    // simple skybox
+    // sky gradient based on height
+    // _ = direction;
+    // return .scale(.one, 0.1);
+    const fac = (direction.dot(Camera.world_up) + 1.0) * 0.5;
+    const bottom: Vec3 = .{ .x = 0.1, .y = 0.1, .z = 0.1 };
+    const top: Vec3 = .{ .x = 0.95, .y = 0.9, .z = 1.0 };
+    return .lerp(bottom, top, fac);
+}
+
+fn tonemapReinhard(color: Vec3) Vec3 {
+    return .{
+        .x = color.x / (color.x + 1.0),
+        .y = color.y / (color.y + 1.0),
+        .z = color.z / (color.z + 1.0),
     };
-    defer Description.Scene.destroy(scene, allocator);
-    std.log.info("Scene loaded.", .{});
+}
 
-    rl.setTraceLogLevel(.warning);
-    // rl.setTargetFPS(30);
-    rl.initWindow(480 / 1, 360 / 1, "Blender 2");
-    defer rl.closeWindow();
-    rl.setWindowState(.{
-        .window_resizable = true,
-    });
-    rl.setExitKey(.null);
-
-    var render_timer: std.time.Timer = try .start();
-
-    var render_buffer = try allocator.alloc(
-        Color,
-        options.image_width * options.image_height,
-    );
-    defer allocator.free(render_buffer);
-    clear(render_buffer);
-    var sample_count: usize = 0;
-
-    var pool: std.Thread.Pool = undefined;
-    try pool.init(.{
-        .allocator = allocator,
-    });
-    defer pool.deinit();
-
-    var cursor_locked = false;
-
-    while (!rl.windowShouldClose()) {
-        if (rl.isKeyPressed(.escape)) {
-            rl.enableCursor();
-            rg.unlock();
-            cursor_locked = false;
-        }
-        if (rl.isKeyPressed(.i)) {
-            rl.disableCursor();
-            rg.lock();
-            cursor_locked = true;
-        }
-
-        if (rl.isKeyPressed(.r)) {
-            std.log.info("Reloading scene...", .{});
-            // destroy the current scene
-            Description.Scene.destroy(scene, allocator);
-            // load and instantiate the new one
-            scene = blk: {
-                const description: Description = try .parseFromZonFile("scene.zon", allocator);
-                defer description.free(allocator);
-                break :blk try description.scene.instantiate(allocator);
-            };
-            std.log.info("Scene reloaded.", .{});
-            // clear the render buffer
-            clear(render_buffer);
-            sample_count = 0;
-        }
-
-        const camera_speed = options.camera_speed;
-
-        if (rl.isKeyDown(.right) or rl.isKeyDown(.d)) {
-            const right = scene.camera.right();
-            const right_ground: Vec3 = .xyz(right.x, right.y, 0.0);
-            const move = right_ground.normalize().scale(camera_speed * rl.getFrameTime());
-            scene.camera.position = scene.camera.position.add(move);
-            clear(render_buffer);
-            sample_count = 0;
-        }
-
-        if (rl.isKeyDown(.left) or rl.isKeyDown(.a)) {
-            const left = scene.camera.right().negate();
-            const left_ground: Vec3 = .xyz(left.x, left.y, 0.0);
-            const move = left_ground.normalize().scale(camera_speed * rl.getFrameTime());
-            scene.camera.position = scene.camera.position.add(move);
-            clear(render_buffer);
-            sample_count = 0;
-        }
-
-        if (rl.isKeyDown(.up) or rl.isKeyDown(.w)) {
-            const forward = scene.camera.forward();
-            const forward_ground: Vec3 = .xyz(forward.x, forward.y, 0.0);
-            const move = forward_ground.normalize().scale(camera_speed * rl.getFrameTime());
-            scene.camera.position = scene.camera.position.add(move);
-            clear(render_buffer);
-            sample_count = 0;
-        }
-
-        if (rl.isKeyDown(.down) or rl.isKeyDown(.s)) {
-            const backward = scene.camera.forward().negate();
-            const backward_ground: Vec3 = .xyz(backward.x, backward.y, 0.0);
-            const move = backward_ground.normalize().scale(camera_speed * rl.getFrameTime());
-            scene.camera.position = scene.camera.position.add(move);
-            clear(render_buffer);
-            sample_count = 0;
-        }
-
-        if (rl.isKeyDown(.space)) {
-            const move = Camera.world_up.scale(camera_speed * rl.getFrameTime());
-            scene.camera.position = scene.camera.position.add(move);
-            clear(render_buffer);
-            sample_count = 0;
-        }
-
-        if (rl.isKeyDown(.left_shift)) {
-            const move = Camera.world_up.scale(-camera_speed * rl.getFrameTime());
-            scene.camera.position = scene.camera.position.add(move);
-            clear(render_buffer);
-            sample_count = 0;
-        }
-
-        const screen_width: usize = @intCast(rl.getScreenWidth());
-        const screen_height: usize = @intCast(rl.getScreenHeight());
-
-        if (cursor_locked) {
-            var mouse_delta = rl.getMouseDelta();
-            mouse_delta.x /= @as(f32, @floatFromInt(screen_width));
-            mouse_delta.y /= @as(f32, @floatFromInt(screen_height));
-            if (@abs(mouse_delta.x) > 0.01) {
-                scene.camera.yaw += options.mouse_sensitivity_x * -mouse_delta.x;
-                clear(render_buffer);
-                sample_count = 0;
-            }
-            if (@abs(mouse_delta.y) > 0.01) {
-                scene.camera.pitch += options.mouse_sensitivity_y * -mouse_delta.y;
-                scene.camera.pitch = std.math.clamp(
-                    scene.camera.pitch,
-                    -std.math.tau / 4.0 + 0.1,
-                    std.math.tau / 4.0 - 0.1,
-                );
-                clear(render_buffer);
-                sample_count = 0;
-            }
-        }
-
-        if (screen_width != options.image_width or screen_height != options.image_height or scene.camera.aspect_ratio != options.aspectRatio()) {
-            options.image_width = screen_width;
-            options.image_height = screen_height;
-            scene.camera.aspect_ratio = options.aspectRatio();
-            render_buffer = try allocator.realloc(
-                render_buffer,
-                options.image_width * options.image_height,
-            );
-            clear(render_buffer);
-            sample_count = 0;
-        }
-
-        const hdr = try allocator.alloc(Color, options.image_width * options.image_height);
-        defer allocator.free(hdr);
-
-        render_timer.reset();
-
-        try scene.camera.renderProgressive(
-            scene.instances,
-            options.samples_per_pixel,
-            options.max_depth,
-            options.image_width,
-            options.image_height,
-            random,
-            &pool,
-            render_buffer.ptr,
-        );
-
-        const render_time_ns = render_timer.read();
-
-        sample_count += options.samples_per_pixel;
-
-        const presentation_buffer = try allocator.alloc([3]u8, options.image_width * options.image_height);
-        defer allocator.free(presentation_buffer);
-
-        tonemap(
-            options.image_width,
-            options.image_height,
-            sample_count,
-            render_buffer.ptr,
-            presentation_buffer.ptr,
-        );
-
-        var rl_image: rl.Image = .genColor(
-            @intCast(options.image_width),
-            @intCast(options.image_height),
-            .magenta,
-        );
-        defer rl_image.unload();
-
-        for (0..options.image_height) |y| {
-            for (0..options.image_width) |x| {
-                const index = y * options.image_width + x;
-                rl_image.drawPixel(@intCast(x), @intCast(y), .{
-                    .r = presentation_buffer[index][0],
-                    .g = presentation_buffer[index][1],
-                    .b = presentation_buffer[index][2],
-                    .a = 255,
-                });
-            }
-        }
-
-        const rl_tex: rl.Texture = try .fromImage(rl_image);
-        defer rl_tex.unload();
-
-        // draw
-        rl.beginDrawing();
-        defer rl.endDrawing();
-        rl.clearBackground(.black);
-        rl_tex.draw(0, 0, .white);
-
-        rl.drawCircleLines(
-            @intCast(screen_width / 2 - 1),
-            @intCast(screen_height / 2 - 1),
-            5.0,
-            rl.Color.white.alpha(0.5),
-        );
-
-        // UI
-        rl.drawText(rl.textFormat("%u samples", .{sample_count}), 4, 4, 16, .dark_blue);
-        rl.drawText(rl.textFormat("%u ms", .{render_time_ns / std.time.ns_per_ms}), 4, 24, 16, .dark_blue);
-        // rl.drawText(rl.textFormat("yaw: %.2f rad", .{scene.camera.yaw}), 4, 32, 16, .green);
-        // rl.drawText(rl.textFormat("pitch: %.2f rad", .{scene.camera.pitch}), 128, 32, 16, .green);
-        //
-        // {
-        //     var slider_value: f32 = @floatFromInt(options.samples_per_pixel);
-        //     const status = rg.slider(
-        //         .init(96.0, 64.0, 96.0, 16.0),
-        //         "samples_per_pixel",
-        //         rl.textFormat("%u", .{options.samples_per_pixel}),
-        //         &slider_value,
-        //         1.0,
-        //         256.0,
-        //     );
-        //     if (status != 0) {
-        //         clear(render_buffer);
-        //         sample_count = 0;
-        //     }
-        //     options.samples_per_pixel = @intFromFloat(slider_value);
-        // }
-    }
+fn gammaCorrect(color: Vec3) Vec3 {
+    return .{
+        .x = std.math.pow(f32, color.x, 1.0 / 2.2),
+        .y = std.math.pow(f32, color.y, 1.0 / 2.2),
+        .z = std.math.pow(f32, color.z, 1.0 / 2.2),
+    };
 }
