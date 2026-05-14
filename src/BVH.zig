@@ -14,16 +14,15 @@ box: Box,
 child: ?struct { left: *BVH, right: *BVH },
 
 pub fn build(mesh: Mesh, subdivisions: usize, allocator: std.mem.Allocator) !*BVH {
+    const box = geometry.boundingBox(mesh);
+
     var result = try allocator.create(BVH);
 
     result.mesh = mesh;
-
-    const box = geometry.boundingBox(mesh);
-
     result.box = box;
+    result.child = null;
 
     if (subdivisions == 0 or mesh.triangles.len <= 1) {
-        result.child = null;
         return result;
     }
 
@@ -58,7 +57,6 @@ pub fn build(mesh: Mesh, subdivisions: usize, allocator: std.mem.Allocator) !*BV
     if (left_tris.items.len == 0 or right_tris.items.len == 0) {
         left_tris.deinit(allocator);
         right_tris.deinit(allocator);
-        result.child = null;
         return result;
     }
 

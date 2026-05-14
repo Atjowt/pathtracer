@@ -8,8 +8,8 @@ const Box = @import("Box.zig");
 
 const geometry = @import("geometry.zig");
 
-// mesh: Mesh,
-bvh: *BVH,
+mesh: Mesh,
+// bvh: *BVH,
 material: Material = .{},
 transform: Transform = .{},
 
