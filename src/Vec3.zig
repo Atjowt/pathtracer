@@ -9,6 +9,10 @@ z: f32,
 pub const zero: Vec3 = .{ .x = 0.0, .y = 0.0, .z = 0.0 };
 pub const one: Vec3 = .{ .x = 1.0, .y = 1.0, .z = 1.0 };
 
+pub fn splat(s: f32) Vec3 {
+    return .{ .x = s, .y = s, .z = s };
+}
+
 pub fn add(u: Vec3, v: Vec3) Vec3 {
     return .{
         .x = u.x + v.x,
@@ -106,7 +110,7 @@ pub fn clampMagnitude(v: Vec3, min: f32, max: f32) Vec3 {
 pub fn randomUnit(random: std.Random) Vec3 {
     const azimuth = std.math.tau * random.float(f32);
     const sin_altitude = 2.0 * random.float(f32) - 1.0;
-    const cos_altitude = std.math.sqrt(1.0 - sin_altitude * sin_altitude);
+    const cos_altitude = @sqrt(1.0 - sin_altitude * sin_altitude);
     return .{
         .x = std.math.cos(azimuth) * cos_altitude,
         .y = std.math.sin(azimuth) * cos_altitude,
@@ -115,17 +119,25 @@ pub fn randomUnit(random: std.Random) Vec3 {
 }
 
 pub fn randomInHemisphere(normal: Vec3, random: std.Random) Vec3 {
-    while (true) {
-        // const v: Vec3 = .{
-        //     .x = rng.float(f32) * 2.0 - 1.0,
-        //     .y = rng.float(f32) * 2.0 - 1.0,
-        //     .z = rng.float(f32) * 2.0 - 1.0,
-        // };
-        // if (v.magnitudeSqr() > 1.0) continue;
-        // const unit = v.normalize();
-        const unit: Vec3 = .randomUnit(random);
-        return if (unit.dot(normal) > 0.0) unit else unit.negate();
-    }
+    const unit: Vec3 = .randomUnit(random);
+    return if (unit.dot(normal) > 0.0) unit else unit.negate();
+}
+
+pub fn randomCosineHemisphere(normal: Vec3, random: std.Random) Vec3 {
+
+    // sample a unit disc
+    const r = @sqrt(random.float(f32));
+    const theta = std.math.tau * random.float(f32);
+    const x = r * @cos(theta);
+    const y = r * @sin(theta);
+    const z = std.math.sqrt(@max(0.0, 1.0 - x * x - y * y));
+
+    // build tangent frame
+    const up: Vec3 = if (@abs(normal.x) < 0.9) .{ .x = 1.0, .y = 0.0, .z = 0.0 } else .{ .x = 0.0, .y = 1.0, .z = 0.0 };
+    const tangent = normal.cross(up).normalize();
+    const bitangent = normal.cross(tangent);
+
+    return tangent.scale(x).add(bitangent.scale(y)).add(normal.scale(z));
 }
 
 pub fn lerp(u: Vec3, v: Vec3, t: f32) Vec3 {

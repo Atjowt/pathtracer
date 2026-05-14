@@ -2,29 +2,29 @@ const std = @import("std");
 
 const Mesh = @import("Mesh.zig");
 
-pub const MeshFormat = enum { obj };
+pub const Format = enum { wavefront };
 
-pub fn openAndReadMeshFromFile(io: std.Io, allocator: std.mem.Allocator, filename: []const u8, format: MeshFormat) !Mesh {
+pub fn openAndReadFromFile(io: std.Io, allocator: std.mem.Allocator, filename: []const u8, format: Format) !Mesh {
     const dir: std.Io.Dir = .cwd();
     const file = try dir.openFile(io, filename, .{});
     defer file.close(io);
-    return readMeshFromFile(io, allocator, file, format);
+    return readFromFile(io, allocator, file, format);
 }
 
-pub fn readMeshFromFile(io: std.Io, allocator: std.mem.Allocator, file: std.Io.File, format: MeshFormat) !Mesh {
+pub fn readFromFile(io: std.Io, allocator: std.mem.Allocator, file: std.Io.File, format: Format) !Mesh {
     var buffer: [1024]u8 = undefined;
     var file_reader = file.reader(io, &buffer);
     const reader = &file_reader.interface;
-    return try readMesh(reader, allocator, format);
+    return try read(reader, allocator, format);
 }
 
-pub fn readMesh(reader: *std.Io.Reader, allocator: std.mem.Allocator, format: MeshFormat) !Mesh {
+pub fn read(reader: *std.Io.Reader, allocator: std.mem.Allocator, format: Format) !Mesh {
     return switch (format) {
-        .obj => try readMeshObj(reader, allocator),
+        .wavefront => try readWavefront(reader, allocator),
     };
 }
 
-pub fn readMeshObj(reader: *std.Io.Reader, allocator: std.mem.Allocator) !Mesh {
+pub fn readWavefront(reader: *std.Io.Reader, allocator: std.mem.Allocator) !Mesh {
     var vertices: std.ArrayList(Mesh.Triangle.Vertex) = .empty;
     defer vertices.deinit(allocator);
 

@@ -6,11 +6,17 @@ const Camera = @import("Camera.zig");
 const Ray = @import("Ray.zig");
 const Mesh = @import("Mesh.zig");
 const Material = @import("Material.zig");
+const Transform = @import("Transform.zig");
+const Skybox = @import("Skybox.zig");
 
-const loader = @import("loader.zig");
+const mesh_loader = @import("mesh_loader.zig");
+const colors = @import("colors.zig");
+const tonemap = @import("tonemap.zig");
 
 pub fn main(init: std.process.Init) !void {
     const io = init.io;
+
+    // const allocator = init.gpa;
     const allocator = init.arena.allocator();
 
     const clock: std.Io.Clock = .real;
@@ -20,49 +26,72 @@ pub fn main(init: std.process.Init) !void {
 
     const scene = [_]Model{
         .{
-            .mesh = try loader.openAndReadMeshFromFile(io, allocator, "models/teapot_lowres.obj", .obj),
-            .material = .{
-                .albedo = .{ .x = 0.75, .y = 0.25, .z = 0.25 },
-                .emission = .zero,
+            .mesh = .quad,
+            .transform = .{
+                .scale = .splat(8.0),
             },
         },
+        // .{
+        //     .mesh = try mesh_loader.openAndReadFromFile(io, allocator, "models/stanford_bunny_lowres.obj", .wavefront),
+        //     .material = .{
+        //         .albedo = .lerp(colors.white, colors.red, 0.95),
+        //         .roughness = 0.1,
+        //     },
+        //     .transform = .{
+        //         // .translation = .{ .x = 0.0, .y = 0.0, .z = 1.0 },
+        //         .rotation = .{
+        //             .yaw = std.math.degreesToRadians(0.0),
+        //             .pitch = std.math.degreesToRadians(0.0),
+        //         },
+        //     },
+        // },
+    };
+
+    const skybox: Skybox = .{
+        .up = Camera.world_up,
     };
 
     var image: Image = try .init(allocator, 480, 360);
     defer image.deinit(allocator);
 
     const camera: Camera = .{
-        .position = .{ .x = 0.0, .y = -25.0, .z = 15.0 },
+        .position = .{ .x = 0.0, .y = -5.0, .z = 1.0 },
         // .position = .zero,
         .yaw = std.math.degreesToRadians(90.0),
-        .pitch = std.math.degreesToRadians(-20.0),
+        .pitch = std.math.degreesToRadians(0.0),
         .focal_length = 1.0,
         .aspect_ratio = image.aspect(),
         .field_of_view = std.math.degreesToRadians(60.0),
     };
 
-    const samples_per_pixel = 128;
-    const max_bounces = 8;
+    const samples_per_pixel = 16;
+    const max_bounces = 3;
+    const strata = 1;
 
+    var group: std.Io.Group = .init;
+    errdefer group.cancel(io);
     for (0..image.height) |y| {
-        for (0..image.width) |x| {
-            std.log.info("Rendering... ({}%)", .{
-                @round(10.0 * @as(f32, @floatFromInt(y * image.width + x)) / @as(f32, @floatFromInt(image.width * image.height - 1)) * 100.0) / 10.0,
-            });
-            const sx = 2.0 * @as(f32, @floatFromInt(x)) / @as(f32, @floatFromInt(image.width - 1)) - 1.0;
-            const sy = -(2.0 * @as(f32, @floatFromInt(y)) / @as(f32, @floatFromInt(image.height - 1)) - 1.0);
-            const ray = camera.ray(sx, sy);
-            var color: Vec3 = .zero;
-            for (0..samples_per_pixel) |_| {
-                color = color.add(trace(ray, &scene, max_bounces, random));
-            }
-            color = color.scale(1.0 / @as(f32, @floatFromInt(samples_per_pixel)));
-            // color = tonemapReinhard(color);
-            // color = gammaCorrect(color);
-            color = color.clamp(0.0, 1.0);
-            image.set(x, y, color);
-        }
+        try group.concurrent(io, threadfn, .{ y, image, camera, samples_per_pixel, &scene, max_bounces, strata, random, skybox });
+        // for (0..image.width) |x| {
+        //     std.log.info("Rendering... ({}%)", .{
+        //         @round(10.0 * @as(f32, @floatFromInt(y * image.width + x)) / @as(f32, @floatFromInt(image.width * image.height - 1)) * 100.0) / 10.0,
+        //     });
+        //     const sx = 2.0 * @as(f32, @floatFromInt(x)) / @as(f32, @floatFromInt(image.width - 1)) - 1.0;
+        //     const sy = -(2.0 * @as(f32, @floatFromInt(y)) / @as(f32, @floatFromInt(image.height - 1)) - 1.0);
+        //     const ray = camera.ray(sx, sy);
+        //     var color: Vec3 = .zero;
+        //     for (0..samples_per_pixel) |_| {
+        //         color = color.add(trace(ray, &scene, max_bounces, random, skybox));
+        //     }
+        //     color = color.scale(1.0 / @as(f32, @floatFromInt(samples_per_pixel)));
+        //     color = tonemap.reinhard(color);
+        //     color = gammaCorrect(color);
+        //     color = color.clamp(0.0, 1.0);
+        //     image.set(x, y, color);
+        // }
     }
+
+    try group.await(io);
 
     const image_filename = blk: {
         var image_filename_writer_state: std.Io.Writer.Allocating = .init(allocator);
@@ -93,21 +122,73 @@ pub fn main(init: std.process.Init) !void {
 
 const Model = struct {
     mesh: Mesh,
-    material: Material,
+    material: Material = .{},
+    transform: Transform = .{},
 };
+
+fn threadfn(
+    y: usize,
+    image: Image,
+    camera: Camera,
+    samples_per_pixel: usize,
+    scene: []const Model,
+    max_bounces: usize,
+    strata: usize,
+    random: std.Random,
+    skybox: Skybox,
+) void {
+    for (0..image.width) |x| {
+        // std.log.info("Rendering... ({}%)", .{
+        //     @round(10.0 * @as(f32, @floatFromInt(y * image.width + x)) / @as(f32, @floatFromInt(image.width * image.height - 1)) * 100.0) / 10.0,
+        // });
+        // const sx = 2.0 * @as(f32, @floatFromInt(x)) / @as(f32, @floatFromInt(image.width - 1)) - 1.0;
+        // const sy = -(2.0 * @as(f32, @floatFromInt(y)) / @as(f32, @floatFromInt(image.height - 1)) - 1.0);
+        var color: Vec3 = .zero;
+        for (0..samples_per_pixel) |_| {
+            for (0..strata) |si| {
+                for (0..strata) |sj| {
+                    const jitter_x = (@as(f32, @floatFromInt(si)) + random.float(f32)) / @as(f32, @floatFromInt(strata));
+                    const jitter_y = (@as(f32, @floatFromInt(sj)) + random.float(f32)) / @as(f32, @floatFromInt(strata));
+                    const sx = 2.0 * (@as(f32, @floatFromInt(x)) + jitter_x) / @as(f32, @floatFromInt(image.width)) - 1.0;
+                    const sy = -(2.0 * (@as(f32, @floatFromInt(y)) + jitter_y) / @as(f32, @floatFromInt(image.height)) - 1.0);
+                    const ray = camera.ray(sx, sy);
+                    color = color.add(trace(ray, scene, max_bounces, random, skybox));
+                }
+            }
+        }
+        color = color.scale(1.0 / @as(f32, @floatFromInt(strata * strata * samples_per_pixel)));
+        color = tonemap.reinhard(color);
+        color = gammaCorrect(color);
+        color = color.clamp(0.0, 1.0);
+        image.set(x, y, color);
+    }
+    std.log.info("Rendering (approx. {}%)", .{
+        @round(10.0 * @as(f32, @floatFromInt(y)) / @as(f32, @floatFromInt(image.height - 1)) * 100.0) / 10.0,
+    });
+}
 
 fn trace(
     ray: Ray,
     scene: []const Model,
     bounces: usize,
     random: std.Random,
+    skybox: Skybox,
 ) Vec3 {
-    if (bounces == 0) return .zero;
+    // if (bounces == 0) return .zero;
 
     var closest: ?struct { hit: Hit, model: Model } = null;
     // var closest_hit: ?Hit = null;
     for (scene) |model| {
-        if (shootRayMesh(ray, model.mesh)) |hit| {
+        const local_ray = model.transform.applyToRay(ray);
+        if (shootRayMesh(local_ray, model.mesh)) |local_hit| {
+            const local_point = local_ray.at(local_hit.distance);
+            const world_point = model.transform.apply(local_point);
+            const world_distance = world_point.sub(ray.origin).magnitude();
+            const world_normal = model.transform.applyToNormal(local_hit.normal).normalize();
+            const hit: Hit = .{
+                .distance = world_distance,
+                .normal = world_normal,
+            };
             if (closest == null or hit.distance < closest.?.hit.distance) {
                 closest = .{ .hit = hit, .model = model };
             }
@@ -120,25 +201,41 @@ fn trace(
         const distance = hit.distance;
         const normal = hit.normal;
 
-        const point = ray.at(distance);
+        const material = model.material;
+        // const albedo = material.albedo;
+        const emission = material.emission;
 
+        if (bounces == 0) return emission;
+
+        const point = ray.at(distance);
         const epsilon = 0.001;
 
-        const material = model.material;
-        const albedo = material.albedo;
-        const emission = material.emission;
+        const sample = material.sample(normal, ray.direction, random);
 
         const bounced: Ray = .{
             .origin = point.add(normal.scale(epsilon)),
-            .direction = Vec3.randomInHemisphere(normal, random),
+            .direction = sample.direction,
         };
 
-        const incoming = trace(bounced, scene, bounces - 1, random);
+        const incoming = trace(bounced, scene, bounces - 1, random, skybox);
 
-        return incoming.mul(albedo).add(emission);
+        return incoming.mul(sample.weight).add(emission);
+
+        // const bounced: Ray = .{
+        //     .origin = point.add(normal.scale(epsilon)),
+        //     // .direction = Vec3.randomInHemisphere(normal, random),
+        //     .direction = .randomCosineHemisphere(normal, random),
+        // };
+
+        // const incoming = trace(bounced, scene, bounces - 1, random, skybox);
+
+        // // pdf cancels nicely because of cosine-weighted sampling !
+        // const outgoing = incoming.mul(albedo).add(emission);
+
+        // return outgoing;
     }
 
-    return sampleSkybox(ray.direction);
+    return skybox.sample(ray.direction);
 }
 
 const Hit = struct {
@@ -207,24 +304,16 @@ fn shootRayTriangle(ray: Ray, triangle: Mesh.Triangle) ?Hit {
     };
 }
 
-fn sampleSkybox(direction: Vec3) Vec3 {
-    // simple skybox
-    // sky gradient based on height
-    // _ = direction;
-    // return .scale(.one, 0.1);
-    const fac = (direction.dot(Camera.world_up) + 1.0) * 0.5;
-    const bottom: Vec3 = .{ .x = 0.1, .y = 0.1, .z = 0.1 };
-    const top: Vec3 = .{ .x = 0.95, .y = 0.9, .z = 1.0 };
-    return .lerp(bottom, top, fac);
-}
-
-fn tonemapReinhard(color: Vec3) Vec3 {
-    return .{
-        .x = color.x / (color.x + 1.0),
-        .y = color.y / (color.y + 1.0),
-        .z = color.z / (color.z + 1.0),
-    };
-}
+// fn sampleSkybox(direction: Vec3) Vec3 {
+//     // simple skybox
+//     // sky gradient based on height
+//     // _ = direction;
+//     // return .scale(.one, 0.1);
+//     const fac = (direction.dot(Camera.world_up) + 1.0) * 0.5;
+//     const bottom: Vec3 = .{ .x = 0.1, .y = 0.1, .z = 0.1 };
+//     const top: Vec3 = .{ .x = 0.95, .y = 0.9, .z = 1.0 };
+//     return .lerp(bottom, top, fac);
+// }
 
 fn gammaCorrect(color: Vec3) Vec3 {
     return .{
