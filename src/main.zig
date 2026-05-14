@@ -67,11 +67,28 @@ pub fn main(init: std.process.Init) !void {
     const max_bounces = 4;
     const strata = 1;
 
+    std.log.info("Rendering...", .{});
     const t_start = clock.now(io);
+
+    var mutex: std.Io.Mutex = .init;
+    var progress: usize = 0;
 
     var group: std.Io.Group = .init;
     for (0..image.height) |y| {
-        try group.concurrent(io, threadfn, .{ y, image, camera, samples_per_pixel, scene, max_bounces, strata, skybox, random });
+        try group.concurrent(io, threadfn, .{
+            y,
+            image,
+            camera,
+            samples_per_pixel,
+            scene,
+            max_bounces,
+            strata,
+            skybox,
+            random,
+            io,
+            &mutex,
+            &progress,
+        });
     }
     try group.await(io);
 
@@ -115,7 +132,10 @@ fn threadfn(
     strata: usize,
     skybox: Skybox,
     random: std.Random,
-) void {
+    io: std.Io,
+    mutex: *std.Io.Mutex,
+    progress: *usize,
+) !void {
     for (0..image.width) |x| {
         var color: Vec3 = .zero;
         for (0..samples_per_pixel) |_| {
@@ -136,9 +156,11 @@ fn threadfn(
         color = color.clamp(0.0, 1.0);
         image.set(x, y, color);
     }
-    std.log.info("Rendering (approx. {}%)", .{
-        @round(10.0 * @as(f32, @floatFromInt(y)) / @as(f32, @floatFromInt(image.height - 1)) * 100.0) / 10.0,
-    });
+
+    try mutex.lock(io);
+    defer mutex.unlock(io);
+    progress.* += 1;
+    std.log.info("Rendered {}/{}", .{ progress.*, image.height });
 }
 
 // fn trace(

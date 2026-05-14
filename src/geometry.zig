@@ -124,60 +124,27 @@ pub fn shootRayTriangle(ray: Ray, triangle: Mesh.Triangle) ?Hit {
 //     };
 // }
 
-// pub fn rayIntersectsBox(ray: Ray, box: Box) bool {
-//     const dirfrac: Vec3 = .div(.one, ray.direction);
-//     const lb = box.min;
-//     const rt = box.max;
-//     const t1 = (lb.x - ray.origin.x) * dirfrac.x;
-//     const t2 = (rt.x - ray.origin.x) * dirfrac.x;
-//     const t3 = (lb.y - ray.origin.y) * dirfrac.y;
-//     const t4 = (rt.y - ray.origin.y) * dirfrac.y;
-//     const t5 = (lb.z - ray.origin.z) * dirfrac.z;
-//     const t6 = (rt.z - ray.origin.z) * dirfrac.z;
-//     const tmin_x = @min(t1, t2);
-//     const tmin_y = @min(t3, t4);
-//     const tmin_z = @min(t5, t6);
-//     const tmax_x = @max(t1, t2);
-//     const tmax_y = @max(t3, t4);
-//     const tmax_z = @max(t5, t6);
-//     const tmin = @max(@max(tmin_x, tmin_y), tmin_z);
-//     const tmax = @min(@min(tmax_x, tmax_y), tmax_z);
-//     if (tmax < 0.0) return false;
-//     if (tmin > tmax) return false;
-//     return true;
-// }
-
 pub fn rayIntersectsBox(ray: Ray, box: Box) bool {
-    var tmin: f32 = -std.math.inf(f32);
-    var tmax: f32 = std.math.inf(f32);
-
-    inline for (.{ "x", "y", "z" }) |axis| {
-        const origin = @field(ray.origin, axis);
-        const dir = @field(ray.direction, axis);
-        const bmin = @field(box.min, axis);
-        const bmax = @field(box.max, axis);
-
-        if (@abs(dir) < 1e-8) {
-            if (origin < bmin or origin > bmax)
-                return false;
-        } else {
-            const inv = 1.0 / dir;
-
-            var t0 = (bmin - origin) * inv;
-            var t1 = (bmax - origin) * inv;
-
-            if (t0 > t1)
-                std.mem.swap(f32, &t0, &t1);
-
-            tmin = @max(tmin, t0);
-            tmax = @min(tmax, t1);
-
-            if (tmax < tmin)
-                return false;
-        }
-    }
-
-    return tmax >= 0.0;
+    const dirfrac: Vec3 = .div(.one, ray.direction);
+    const lb = box.min;
+    const rt = box.max;
+    const t1 = (lb.x - ray.origin.x) * dirfrac.x;
+    const t2 = (rt.x - ray.origin.x) * dirfrac.x;
+    const t3 = (lb.y - ray.origin.y) * dirfrac.y;
+    const t4 = (rt.y - ray.origin.y) * dirfrac.y;
+    const t5 = (lb.z - ray.origin.z) * dirfrac.z;
+    const t6 = (rt.z - ray.origin.z) * dirfrac.z;
+    const tmin_x = @min(t1, t2);
+    const tmin_y = @min(t3, t4);
+    const tmin_z = @min(t5, t6);
+    const tmax_x = @max(t1, t2);
+    const tmax_y = @max(t3, t4);
+    const tmax_z = @max(t5, t6);
+    const tmin = @max(@max(tmin_x, tmin_y), tmin_z);
+    const tmax = @min(@min(tmax_x, tmax_y), tmax_z);
+    if (tmax < 0.0) return false;
+    if (tmin > tmax) return false;
+    return true;
 }
 
 pub fn boundingBox(mesh: Mesh) Box {
