@@ -8,8 +8,11 @@ const Mesh = @import("Mesh.zig");
 const Material = @import("Material.zig");
 const Transform = @import("Transform.zig");
 const Skybox = @import("Skybox.zig");
+const Model = @import("Model.zig");
+const BVH = @import("BVH.zig");
 
 const mesh_loader = @import("mesh_loader.zig");
+const geometry = @import("geometry.zig");
 const colors = @import("colors.zig");
 const tonemap = @import("tonemap.zig");
 
@@ -21,35 +24,33 @@ pub fn main(init: std.process.Init) !void {
 
     const clock: std.Io.Clock = .real;
 
-    var prng: std.Random.DefaultPrng = .init(@intCast(clock.now(io).toMicroseconds()));
+    const seed: u64 = @intCast(clock.now(io).toMicroseconds());
+    var prng: std.Random.DefaultPrng = .init(seed);
     const random = prng.random();
+
+    const bunny_mesh: Mesh = try mesh_loader.openAndReadFromFile(io, allocator, "models/stanford_bunny_medres.obj", .wavefront);
+
+    const bunny_bvh: *BVH = try .build(bunny_mesh, 8, allocator);
+
+    const ground_mesh: Mesh = .quad;
+    const ground_bvh: *BVH = try .build(ground_mesh, 1, allocator);
 
     const scene = [_]Model{
         .{
-            .mesh = .quad,
+            .bvh = ground_bvh,
             .transform = .{
                 .scale = .splat(8.0),
             },
         },
-        // .{
-        //     .mesh = try mesh_loader.openAndReadFromFile(io, allocator, "models/stanford_bunny_lowres.obj", .wavefront),
-        //     .material = .{
-        //         .albedo = .lerp(colors.white, colors.red, 0.95),
-        //         .roughness = 0.1,
-        //     },
-        //     .transform = .{
-        //         // .translation = .{ .x = 0.0, .y = 0.0, .z = 1.0 },
-        //         .rotation = .{
-        //             .yaw = std.math.degreesToRadians(0.0),
-        //             .pitch = std.math.degreesToRadians(0.0),
-        //         },
-        //     },
-        // },
+        .{
+            .bvh = bunny_bvh,
+            .material = .{
+                .albedo = colors.green,
+            },
+        },
     };
 
-    const skybox: Skybox = .{
-        .up = Camera.world_up,
-    };
+    const skybox: Skybox = .{ .up = Camera.world_up };
 
     var image: Image = try .init(allocator, 480, 360);
     defer image.deinit(allocator);
@@ -64,14 +65,14 @@ pub fn main(init: std.process.Init) !void {
         .field_of_view = std.math.degreesToRadians(60.0),
     };
 
-    const samples_per_pixel = 16;
-    const max_bounces = 3;
+    const samples_per_pixel = 256;
+    const max_bounces = 4;
     const strata = 1;
 
     var group: std.Io.Group = .init;
     errdefer group.cancel(io);
     for (0..image.height) |y| {
-        try group.concurrent(io, threadfn, .{ y, image, camera, samples_per_pixel, &scene, max_bounces, strata, random, skybox });
+        try group.concurrent(io, threadfn, .{ y, image, camera, samples_per_pixel, &scene, max_bounces, strata, skybox, random });
         // for (0..image.width) |x| {
         //     std.log.info("Rendering... ({}%)", .{
         //         @round(10.0 * @as(f32, @floatFromInt(y * image.width + x)) / @as(f32, @floatFromInt(image.width * image.height - 1)) * 100.0) / 10.0,
@@ -120,12 +121,6 @@ pub fn main(init: std.process.Init) !void {
     std.log.info("Saved as '{s}'", .{image_filename});
 }
 
-const Model = struct {
-    mesh: Mesh,
-    material: Material = .{},
-    transform: Transform = .{},
-};
-
 fn threadfn(
     y: usize,
     image: Image,
@@ -134,8 +129,8 @@ fn threadfn(
     scene: []const Model,
     max_bounces: usize,
     strata: usize,
-    random: std.Random,
     skybox: Skybox,
+    random: std.Random,
 ) void {
     for (0..image.width) |x| {
         // std.log.info("Rendering... ({}%)", .{
@@ -176,16 +171,21 @@ fn trace(
 ) Vec3 {
     // if (bounces == 0) return .zero;
 
-    var closest: ?struct { hit: Hit, model: Model } = null;
+    var closest: ?struct { hit: geometry.Hit, model: Model } = null;
     // var closest_hit: ?Hit = null;
     for (scene) |model| {
         const local_ray = model.transform.applyToRay(ray);
-        if (shootRayMesh(local_ray, model.mesh)) |local_hit| {
+        // const bounding_box = model.boundingBox();
+        // if (!geometry.rayIntersectsBox(local_ray, bounding_box)) {
+        //     continue; // missed bounding box entirely
+        // }
+        if (model.bvh.shootRay(local_ray)) |local_hit| {
+            // if (geometry.shootRayMesh(local_ray, model.mesh)) |local_hit| {
             const local_point = local_ray.at(local_hit.distance);
             const world_point = model.transform.apply(local_point);
             const world_distance = world_point.sub(ray.origin).magnitude();
             const world_normal = model.transform.applyToNormal(local_hit.normal).normalize();
-            const hit: Hit = .{
+            const hit: geometry.Hit = .{
                 .distance = world_distance,
                 .normal = world_normal,
             };
@@ -219,7 +219,7 @@ fn trace(
 
         const incoming = trace(bounced, scene, bounces - 1, random, skybox);
 
-        return incoming.mul(sample.weight).add(emission);
+        return incoming.mul(sample.reflectance).add(emission);
 
         // const bounced: Ray = .{
         //     .origin = point.add(normal.scale(epsilon)),
@@ -237,83 +237,6 @@ fn trace(
 
     return skybox.sample(ray.direction);
 }
-
-const Hit = struct {
-    distance: f32,
-    normal: Vec3,
-};
-
-fn shootRayMesh(ray: Ray, mesh: Mesh) ?Hit {
-    var closest_hit: ?Hit = null;
-    for (mesh.triangles) |triangle| {
-        if (shootRayTriangle(ray, triangle)) |hit| {
-            if (closest_hit == null or hit.distance < closest_hit.?.distance) {
-                closest_hit = hit;
-            }
-        }
-    }
-    return closest_hit;
-}
-
-fn shootRayTriangle(ray: Ray, triangle: Mesh.Triangle) ?Hit {
-
-    // Intersection (Möller Trumbore)
-
-    const o = ray.origin;
-    const d = ray.direction;
-
-    const v0 = triangle.v0;
-    const v1 = triangle.v1;
-    const v2 = triangle.v2;
-
-    const a = v0.pos;
-    const b = v1.pos;
-    const c = v2.pos;
-
-    const ab = b.sub(a);
-    const ac = c.sub(a);
-
-    const s = o.sub(a);
-    const s1 = d.cross(ac);
-    const s2 = s.cross(ab);
-
-    const fac = 1.0 / s1.dot(ab);
-
-    const t = fac * s2.dot(ac);
-
-    if (t <= 0.0) return null;
-
-    const b1 = fac * s1.dot(s);
-
-    if (b1 < 0.0) return null;
-
-    const b2 = fac * s2.dot(d);
-    if (b2 < 0.0) return null;
-
-    if (b1 + b2 > 1.0) return null;
-
-    // Normal (counter-clockwise)
-
-    // const bc = c.sub(b);
-    // const n = ab.cross(bc).normalize();
-    const n = ab.cross(ac).normalize();
-
-    return .{
-        .distance = t,
-        .normal = if (d.dot(n) < 0.0) n else n.negate(),
-    };
-}
-
-// fn sampleSkybox(direction: Vec3) Vec3 {
-//     // simple skybox
-//     // sky gradient based on height
-//     // _ = direction;
-//     // return .scale(.one, 0.1);
-//     const fac = (direction.dot(Camera.world_up) + 1.0) * 0.5;
-//     const bottom: Vec3 = .{ .x = 0.1, .y = 0.1, .z = 0.1 };
-//     const top: Vec3 = .{ .x = 0.95, .y = 0.9, .z = 1.0 };
-//     return .lerp(bottom, top, fac);
-// }
 
 fn gammaCorrect(color: Vec3) Vec3 {
     return .{

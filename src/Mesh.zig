@@ -14,6 +14,22 @@ pub const Triangle = struct {
     pub const Vertex = struct {
         pos: Vec3,
     };
+
+    pub fn centroid(triangle: Triangle) Vec3 {
+        const p0 = triangle.v0.pos;
+        const p1 = triangle.v1.pos;
+        const p2 = triangle.v2.pos;
+        return .div(.add(p0, .add(p1, p2)), .splat(3.0));
+    }
+
+    pub fn normal(triangle: Triangle) Vec3 {
+        const a = triangle.v0.pos;
+        const b = triangle.v1.pos;
+        const c = triangle.v2.pos;
+        const ab = b.sub(a);
+        const ac = c.sub(a);
+        return ab.cross(ac).normalize();
+    }
 };
 
 pub const tri: Mesh = .{

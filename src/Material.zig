@@ -11,7 +11,7 @@ metallic: f32 = 0.0,
 
 const Sample = struct {
     direction: Vec3,
-    reflected: Vec3,
+    reflectance: Vec3,
 };
 
 pub fn sample(material: Material, normal: Vec3, ray_in: Vec3, random: std.Random) Sample {
@@ -28,14 +28,14 @@ pub fn sample(material: Material, normal: Vec3, ray_in: Vec3, random: std.Random
     if (random.float(f32) < specular_prob) {
         return .{
             .direction = specular_dir,
-            .reflected = fresnel.scale(1.0 / specular_prob),
+            .reflectance = fresnel.scale(1.0 / specular_prob),
         };
     } else {
         const diffuse_dir: Vec3 = .randomCosineHemisphere(normal, random);
         const diffuse_weight = material.albedo.scale(1.0 - material.metallic);
         return .{
             .direction = diffuse_dir,
-            .reflected = diffuse_weight.scale(1.0 / (1.0 - specular_prob)),
+            .reflectance = diffuse_weight.scale(1.0 / (1.0 - specular_prob)),
         };
     }
 }
