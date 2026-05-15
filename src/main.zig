@@ -37,16 +37,31 @@ pub fn main(init: std.process.Init) !void {
             },
         },
         .{
-            .mesh = try mesh_loader.openAndReadFromFile(io, allocator, "models/stanford_bunny_lowres.obj", .wavefront),
+            .mesh = try mesh_loader.openAndReadFromFile(io, allocator, "models/sphere.obj", .wavefront),
+            .material = .{
+                .albedo = colors.white,
+                .roughness = 0.0,
+                .metallic = 1.0,
+            },
+            .transform = .{
+                .scale = .splat(0.5),
+                .translation = .{ .x = -2, .y = 0.0, .z = 0.5 },
+            },
+        },
+        .{
+            .mesh = try mesh_loader.openAndReadFromFile(io, allocator, "models/stanford_bunny_medres.obj", .wavefront),
             .material = .{
                 .albedo = colors.red,
+                .roughness = 1.0,
+                .metallic = 0.0,
             },
         },
     };
 
-    const subdivisions = 8;
-    const scene: Scene = try .build(allocator, &models, subdivisions);
+    std.log.info("Building scene...", .{});
+    const scene: Scene = try .build(allocator, .surface_area_heuristic, &models);
     defer scene.destroy(allocator);
+    std.log.info("Built scene.", .{});
 
     var image: Image = try .init(allocator, 480, 360);
     defer image.deinit(allocator);
@@ -63,7 +78,7 @@ pub fn main(init: std.process.Init) !void {
 
     const skybox: Skybox = .{ .up = Camera.world_up };
 
-    const samples_per_pixel = 256;
+    const samples_per_pixel = 4096;
     const max_bounces = 4;
     const strata = 1;
 

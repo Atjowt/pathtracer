@@ -124,7 +124,7 @@ pub fn shootRayTriangle(ray: Ray, triangle: Mesh.Triangle) ?Hit {
 //     };
 // }
 
-pub fn rayIntersectsBox(ray: Ray, box: Box) bool {
+pub fn rayIntersectsBox(ray: Ray, box: Box) ?f32 {
     const dirfrac: Vec3 = .div(.one, ray.direction);
     const lb = box.min;
     const rt = box.max;
@@ -142,9 +142,9 @@ pub fn rayIntersectsBox(ray: Ray, box: Box) bool {
     const tmax_z = @max(t5, t6);
     const tmin = @max(@max(tmin_x, tmin_y), tmin_z);
     const tmax = @min(@min(tmax_x, tmax_y), tmax_z);
-    if (tmax < 0.0) return false;
-    if (tmin > tmax) return false;
-    return true;
+    if (tmax < 0.0) return null;
+    if (tmin > tmax) return null;
+    return tmin;
 }
 
 pub fn boundingBox(mesh: Mesh) Box {
@@ -154,7 +154,7 @@ pub fn boundingBox(mesh: Mesh) Box {
     };
 }
 
-fn minOfMesh(mesh: Mesh) Vec3 {
+pub fn minOfMesh(mesh: Mesh) Vec3 {
     var min: @Vector(3, f32) = @splat(std.math.inf(f32));
     for (mesh.triangles) |tri| {
         min = @min(min, minOfTri(tri));
@@ -162,7 +162,7 @@ fn minOfMesh(mesh: Mesh) Vec3 {
     return .{ .x = min[0], .y = min[1], .z = min[2] };
 }
 
-fn maxOfMesh(mesh: Mesh) Vec3 {
+pub fn maxOfMesh(mesh: Mesh) Vec3 {
     var max: @Vector(3, f32) = @splat(-std.math.inf(f32));
     for (mesh.triangles) |tri| {
         max = @max(max, maxOfTri(tri));
@@ -170,14 +170,14 @@ fn maxOfMesh(mesh: Mesh) Vec3 {
     return .{ .x = max[0], .y = max[1], .z = max[2] };
 }
 
-fn minOfTri(tri: Mesh.Triangle) @Vector(3, f32) {
+pub fn minOfTri(tri: Mesh.Triangle) @Vector(3, f32) {
     const p0: @Vector(3, f32) = .{ tri.v0.pos.x, tri.v0.pos.y, tri.v0.pos.z };
     const p1: @Vector(3, f32) = .{ tri.v1.pos.x, tri.v1.pos.y, tri.v1.pos.z };
     const p2: @Vector(3, f32) = .{ tri.v2.pos.x, tri.v2.pos.y, tri.v2.pos.z };
     return @min(p0, p1, p2);
 }
 
-fn maxOfTri(tri: Mesh.Triangle) @Vector(3, f32) {
+pub fn maxOfTri(tri: Mesh.Triangle) @Vector(3, f32) {
     const p0: @Vector(3, f32) = .{ tri.v0.pos.x, tri.v0.pos.y, tri.v0.pos.z };
     const p1: @Vector(3, f32) = .{ tri.v1.pos.x, tri.v1.pos.y, tri.v1.pos.z };
     const p2: @Vector(3, f32) = .{ tri.v2.pos.x, tri.v2.pos.y, tri.v2.pos.z };

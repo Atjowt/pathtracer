@@ -111,9 +111,14 @@ pub fn applyToNormal(transform: Transform, n: Vec3) Vec3 {
     // Same as apply() but skip scale and translation
     const cos_yaw = @cos(transform.rotation.yaw);
     const sin_yaw = @sin(transform.rotation.yaw);
+    // var result: Vec3 = .{
+    //     .x = n.x * cos_yaw - n.y * sin_yaw,
+    //     .y = n.x * sin_yaw + n.y * cos_yaw,
+    //     .z = n.z,
+    // };
     var result: Vec3 = .{
-        .x = n.x * cos_yaw - n.y * sin_yaw,
-        .y = n.x * sin_yaw + n.y * cos_yaw,
+        .x = n.x * cos_yaw + n.y * sin_yaw,
+        .y = -n.x * sin_yaw + n.y * cos_yaw,
         .z = n.z,
     };
     const cos_pitch = @cos(transform.rotation.pitch);

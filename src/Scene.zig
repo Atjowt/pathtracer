@@ -25,8 +25,8 @@ built_models: []const BuiltModel,
 
 pub fn build(
     allocator: std.mem.Allocator,
+    bvh_split_strategy: BVH.SplitStrategy,
     models: []const Model,
-    subdivisions: usize,
 ) !Scene {
     const built_models = try allocator.alloc(BuiltModel, models.len);
     // var triangle_list: std.ArrayList(Mesh.Triangle) = .empty;
@@ -34,7 +34,7 @@ pub fn build(
         built_model.* = .{
             .material = model.material,
             .transform = model.transform,
-            .bvh = try .build(model.mesh, subdivisions, allocator),
+            .bvh = try .build(model.mesh.triangles, bvh_split_strategy, allocator),
         };
         // for (model.mesh.triangles) |triangle| {
         //     try triangle_list.append(allocator, triangle);
@@ -66,7 +66,7 @@ pub fn trace(
         // if (!geometry.rayIntersectsBox(local_ray, bounding_box)) {
         //     continue; // missed bounding box entirely
         // }
-        if (built_model.bvh.shootRay(local_ray)) |local_hit| {
+        if (built_model.bvh.shootRay(local_ray, std.math.inf(f32))) |local_hit| {
             // if (geometry.shootRayMesh(local_ray, model.mesh)) |local_hit| {
             const local_point = local_ray.at(local_hit.distance);
             const world_point = built_model.transform.apply(local_point);
@@ -98,6 +98,13 @@ pub fn trace(
 
         const sample = material.sample(normal, ray.direction, random);
 
+        const p_survive = @max(sample.reflectance.x, @max(sample.reflectance.y, sample.reflectance.z));
+
+        // Russian Roulette
+        if (random.float(f32) > p_survive) {
+            return emission; // bye bye
+        }
+
         const bounced: Ray = .{
             .origin = point.add(normal.scale(epsilon)),
             .direction = sample.direction,
@@ -105,7 +112,9 @@ pub fn trace(
 
         const incoming = scene.trace(bounced, bounces - 1, random, skybox);
 
-        return incoming.mul(sample.reflectance).add(emission);
+        const compensated = incoming.mul(sample.reflectance).scale(1.0 / p_survive);
+
+        return compensated.add(emission);
     }
 
     return skybox.sample(ray.direction);
