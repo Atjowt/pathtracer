@@ -3,13 +3,11 @@ const Model = @This();
 const Mesh = @import("Mesh.zig");
 const Material = @import("Material.zig");
 const Transform = @import("Transform.zig");
-const BVH = @import("BVH.zig");
 const Box = @import("Box.zig");
 
 const geometry = @import("geometry.zig");
 
 mesh: Mesh,
-// bvh: *BVH,
 material: Material = .{},
 transform: Transform = .{},
 

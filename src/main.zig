@@ -9,13 +9,13 @@ const Material = @import("Material.zig");
 const Transform = @import("Transform.zig");
 const Skybox = @import("Skybox.zig");
 const Model = @import("Model.zig");
-const BVH = @import("BVH.zig");
 const Scene = @import("Scene.zig");
 
 const mesh_loader = @import("mesh_loader.zig");
 const geometry = @import("geometry.zig");
 const colors = @import("colors.zig");
 const tonemap = @import("tonemap.zig");
+const bvh = @import("bvh.zig");
 
 pub fn main(init: std.process.Init) !void {
     const io = init.io;
@@ -29,57 +29,57 @@ pub fn main(init: std.process.Init) !void {
     var prng: std.Random.DefaultPrng = .init(seed);
     const random = prng.random();
 
-    const models = [_]Model{
-        .{
-            .mesh = .quad,
-            .transform = .{
-                .scale = .splat(8.0),
-            },
-        },
-        .{
-            .mesh = try mesh_loader.openAndReadFromFile(io, allocator, "models/sphere.obj", .wavefront),
-            .material = .{
-                .albedo = colors.white,
-                .roughness = 0.0,
-                .metallic = 1.0,
-            },
-            .transform = .{
-                .scale = .splat(0.5),
-                .translation = .{ .x = -2, .y = 0.0, .z = 0.5 },
-            },
-        },
-        .{
-            .mesh = try mesh_loader.openAndReadFromFile(io, allocator, "models/stanford_bunny_medres.obj", .wavefront),
-            .material = .{
-                .albedo = colors.red,
-                .roughness = 1.0,
-                .metallic = 0.0,
-            },
+    var model_list: std.ArrayList(Model) = .empty;
+    const bunny_mesh = try mesh_loader.openAndReadFromFile(io, allocator, "models/stanford_bunny_medres.obj", .wavefront);
+    const ground: Model = .{
+        .mesh = .quad,
+        .transform = .{
+            .scale = .splat(32.0),
         },
     };
 
+    try model_list.append(allocator, ground);
+    for (0..7) |i| {
+        const h = @as(f32, @floatFromInt(i)) / @as(f32, @floatFromInt(7));
+        const x = 16.0 * (@as(f32, @floatFromInt(i)) / @as(f32, @floatFromInt(7 - 1)) - 0.5) + 0.5;
+        const bunny: Model = .{
+            .mesh = bunny_mesh,
+            .transform = .{
+                .translation = .{ .x = x, .y = 0.0, .z = -0.1 },
+            },
+            .material = .{
+                .albedo = colors.hsvToRgb(h, 1.0, 1.0),
+                .roughness = 1.0,
+            },
+        };
+        try model_list.append(allocator, bunny);
+    }
+
+    const models = try model_list.toOwnedSlice(allocator);
+    defer allocator.free(models);
+
     std.log.info("Building scene...", .{});
-    const scene: Scene = try .build(allocator, .surface_area_heuristic, &models);
+    const scene: Scene = try .build(allocator, .surface_area_heuristic, models);
     defer scene.destroy(allocator);
     std.log.info("Built scene.", .{});
 
-    var image: Image = try .init(allocator, 480, 360);
+    var image: Image = try .init(allocator, 480 * 3, 360);
     defer image.deinit(allocator);
 
     // TODO: represent camera transform using Transform struct
     const camera: Camera = .{
-        .position = .{ .x = 0.0, .y = -5.0, .z = 1.0 },
+        .position = .{ .x = 0.0, .y = -10.0, .z = 1.0 },
         .yaw = std.math.degreesToRadians(90.0),
         .pitch = std.math.degreesToRadians(0.0),
-        .focal_length = 1.0,
+        .focal_length = 5.0,
         .aspect_ratio = image.aspect(),
-        .field_of_view = std.math.degreesToRadians(60.0),
+        .field_of_view = std.math.degreesToRadians(30.0),
     };
 
     const skybox: Skybox = .{ .up = Camera.world_up };
 
     const samples_per_pixel = 4096;
-    const max_bounces = 4;
+    const max_bounces = 8;
     const strata = 1;
 
     std.log.info("Rendering...", .{});

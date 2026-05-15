@@ -10,12 +10,12 @@ const Skybox = @import("Skybox.zig");
 const Mesh = @import("Mesh.zig");
 const Transform = @import("Transform.zig");
 const Material = @import("Material.zig");
-const BVH = @import("BVH.zig");
 
 const geometry = @import("geometry.zig");
+const bvh = @import("bvh.zig");
 
 const BuiltModel = struct {
-    bvh: *BVH,
+    bvh_root: *bvh.Node,
     transform: Transform,
     material: Material,
 };
@@ -25,7 +25,7 @@ built_models: []const BuiltModel,
 
 pub fn build(
     allocator: std.mem.Allocator,
-    bvh_split_strategy: BVH.SplitStrategy,
+    bvh_split_strategy: bvh.SplitStrategy,
     models: []const Model,
 ) !Scene {
     const built_models = try allocator.alloc(BuiltModel, models.len);
@@ -34,7 +34,7 @@ pub fn build(
         built_model.* = .{
             .material = model.material,
             .transform = model.transform,
-            .bvh = try .build(model.mesh.triangles, bvh_split_strategy, allocator),
+            .bvh_root = try bvh.build(model.mesh.triangles, bvh_split_strategy, allocator),
         };
         // for (model.mesh.triangles) |triangle| {
         //     try triangle_list.append(allocator, triangle);
@@ -66,7 +66,7 @@ pub fn trace(
         // if (!geometry.rayIntersectsBox(local_ray, bounding_box)) {
         //     continue; // missed bounding box entirely
         // }
-        if (built_model.bvh.shootRay(local_ray, std.math.inf(f32))) |local_hit| {
+        if (built_model.bvh_root.shootRay(local_ray, std.math.inf(f32))) |local_hit| {
             // if (geometry.shootRayMesh(local_ray, model.mesh)) |local_hit| {
             const local_point = local_ray.at(local_hit.distance);
             const world_point = built_model.transform.apply(local_point);
